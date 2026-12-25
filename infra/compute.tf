@@ -1,44 +1,38 @@
-resource "aws_instance" "ecs" {
-  ami                         = data.aws_ssm_parameter.ecs_optimized_ami.value
-  instance_type               = var.ecs_instance_type
-  subnet_id                   = aws_subnet.public[0].id
-  vpc_security_group_ids      = [aws_security_group.ecs_instance.id]
-  iam_instance_profile        = aws_iam_instance_profile.ecs_instance.name
-  associate_public_ip_address = true
+resource "aws_ecs_service" "app" {
+  name            = "parking-demo-service"
+  cluster         = aws_ecs_cluster.main.id
+  task_definition = aws_ecs_task_definition.app.arn
 
-  user_data = <<-EOF
-    #!/bin/bash
-    set -eux
-    cat >> /etc/ecs/ecs.config <<'ECSCONFIG'
-    ECS_CLUSTER=${local.ecs_cluster_name}
-    ECS_LOGLEVEL=info
-    ECS_ENABLE_CONTAINER_METADATA=true
-    ECSCONFIG
-    systemctl enable ecs
-    systemctl restart ecs
-  EOF
+  launch_type   = "FARGATE"
+  desired_count = 0
 
-  root_block_device {
-    volume_size           = 30
-    volume_type           = "gp3"
-    encrypted             = true
-    delete_on_termination = true
+  health_check_grace_period_seconds = 60
+
+  network_configuration {
+    subnets          = aws_subnet.public[*].id
+    security_groups  = [aws_security_group.ecs_task.id]
+    assign_public_ip = true
   }
 
-  metadata_options {
-    http_endpoint               = "enabled"
-    http_tokens                 = "required"
-    http_put_response_hop_limit = 2
+  load_balancer {
+    target_group_arn = aws_lb_target_group.app.arn
+    container_name   = "parking-dashboard"
+    container_port   = 80
   }
 
-  tags = {
-    Name = "${var.project_name}-ecs-container-instance"
-    Role = "ecs-container-instance"
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+
+  lifecycle {
+    ignore_changes = [
+      desired_count,
+      task_definition
+    ]
   }
 
   depends_on = [
-    aws_iam_role_policy_attachment.ecs_instance,
-    aws_iam_role_policy_attachment.ecs_instance_ssm,
-    aws_route_table_association.public
+    aws_lb_listener.http
   ]
 }
