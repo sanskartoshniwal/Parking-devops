@@ -18,6 +18,10 @@ output "application_url" {
   value       = "http://${aws_lb.app.dns_name}"
 }
 
+output "alb_name" {
+  value = aws_lb.app.name
+}
+
 output "ecr_repository_name" {
   value = aws_ecr_repository.app.name
 }
@@ -38,17 +42,9 @@ output "ecs_task_family" {
   value = aws_ecs_task_definition.app.family
 }
 
-output "alb_name" {
-  value = aws_lb.app.name
-}
-
 output "github_deploy_role_arn" {
   description = "Add this value as the GitHub Actions repository variable AWS_ROLE_ARN."
   value       = aws_iam_role.github_deploy.arn
-}
-
-output "ecs_instance_id" {
-  value = aws_instance.ecs.id
 }
 
 output "target_group_arn" {

@@ -12,7 +12,7 @@ resource "aws_security_group" "alb" {
   }
 
   egress {
-    description = "Allow responses and health checks to ECS targets."
+    description = "Allow responses and health checks to Fargate tasks."
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
@@ -24,21 +24,21 @@ resource "aws_security_group" "alb" {
   }
 }
 
-resource "aws_security_group" "ecs_instance" {
-  name        = "${var.project_name}-ecs-instance-sg"
-  description = "Allow ALB traffic to dynamic ECS bridge-mode host ports; no public SSH."
+resource "aws_security_group" "ecs_task" {
+  name        = "${var.project_name}-ecs-task-sg"
+  description = "Allow application traffic only from the ALB security group."
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description     = "ALB to ECS bridge-mode dynamic host ports. Source is restricted to the ALB security group."
-    from_port       = 32768
-    to_port         = 65535
+    description     = "HTTP from the ALB only."
+    from_port       = 80
+    to_port         = 80
     protocol        = "tcp"
     security_groups = [aws_security_group.alb.id]
   }
 
   egress {
-    description = "Allow ECS agent, SSM, ECR image pulls and CloudWatch Logs outbound connectivity."
+    description = "Allow outbound ECR image pulls and CloudWatch Logs traffic."
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
@@ -46,6 +46,6 @@ resource "aws_security_group" "ecs_instance" {
   }
 
   tags = {
-    Name = "${var.project_name}-ecs-instance-sg"
+    Name = "${var.project_name}-ecs-task-sg"
   }
 }

@@ -1,5 +1,5 @@
 variable "aws_region" {
-  description = "AWS region assigned to your AWS project/account. Confirm with: aws configure get region"
+  description = "AWS region assigned to your AWS project/account."
   type        = string
 }
 
@@ -15,18 +15,6 @@ variable "vpc_cidr" {
   default     = "10.42.0.0/16"
 }
 
-variable "ecs_instance_type" {
-  description = "Small EC2 instance for the ECS cluster. Confirm account/region eligibility before apply."
-  type        = string
-  default     = "t3.micro"
-}
-
-variable "root_volume_size" {
-  description = "Encrypted root EBS volume size in GiB."
-  type        = number
-  default     = 8
-}
-
 variable "github_owner" {
   description = "GitHub account or organization that owns the repository."
   type        = string
@@ -34,18 +22,18 @@ variable "github_owner" {
 }
 
 variable "github_owner_id" {
-  description = "Numeric GitHub owner ID. Required for immutable GitHub OIDC subject claims."
+  description = "Numeric GitHub owner ID used in the immutable OIDC subject."
   type        = string
 }
 
 variable "github_repository" {
-  description = "GitHub repository name (case-sensitive as displayed by GitHub)."
+  description = "GitHub repository name."
   type        = string
   default     = "Parking-devops"
 }
 
 variable "github_repository_id" {
-  description = "Numeric GitHub repository ID. Required for immutable GitHub OIDC subject claims."
+  description = "Numeric GitHub repository ID used in the immutable OIDC subject."
   type        = string
 }
 
