@@ -73,8 +73,15 @@ resource "aws_ecs_service" "app" {
   deployment_minimum_healthy_percent = 100
   deployment_maximum_percent         = 200
   health_check_grace_period_seconds  = 60
-  enable_ecs_managed_tags             = true
+  enable_ecs_managed_tags            = true
   propagate_tags                     = "SERVICE"
+
+  lifecycle {
+    ignore_changes = [
+      desired_count,
+      task_definition
+    ]
+  }
 
   deployment_circuit_breaker {
     enable   = true

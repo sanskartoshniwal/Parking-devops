@@ -22,14 +22,14 @@ data "aws_ssm_parameter" "ecs_optimized_ami" {
 locals {
   azs = slice(data.aws_availability_zones.available.names, 0, 2)
 
-  vpc_name          = "${var.project_name}-vpc"
-  alb_name          = "${var.project_name}-alb"
-  ecr_repository    = "parking-dashboard"
-  ecs_cluster_name  = "${var.project_name}-cluster"
-  ecs_service_name  = "${var.project_name}-service"
-  ecs_task_family   = "${var.project_name}-task"
-  container_name    = "parking-dashboard"
-  log_group_name    = "/ecs/${var.project_name}"
+  vpc_name         = "${var.project_name}-vpc"
+  alb_name         = "${var.project_name}-alb"
+  ecr_repository   = "parking-dashboard"
+  ecs_cluster_name = "${var.project_name}-cluster"
+  ecs_service_name = "${var.project_name}-service"
+  ecs_task_family  = "${var.project_name}-task"
+  container_name   = "parking-dashboard"
+  log_group_name   = "/ecs/${var.project_name}"
 
   # Repositories created after 15 July 2026 use immutable owner/repository IDs in the default OIDC sub claim.
   github_oidc_subject = "repo:${var.github_owner}@${var.github_owner_id}/${var.github_repository}@${var.github_repository_id}:ref:refs/heads/${var.github_branch}"
