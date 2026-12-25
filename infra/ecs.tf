@@ -96,11 +96,6 @@ resource "aws_ecs_service" "app" {
 
   depends_on = [aws_lb_listener.http]
 
-  # GitHub Actions owns the desired count and task-definition revision after initial provisioning.
-  lifecycle {
-    ignore_changes = [desired_count, task_definition]
-  }
-
   tags = {
     Name = local.ecs_service_name
   }
