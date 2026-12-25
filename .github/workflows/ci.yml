@@ -1,0 +1,84 @@
+
+name: Parking Dashboard CI
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-build-scan:
+
+    name: Validate, Build and Scan
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Checkout source code
+        uses: actions/checkout@v7
+
+      - name: Validate application files
+        run: bash tests/validate.sh
+
+      - name: Build Docker image
+        run: |
+          docker build --pull \
+            -t parking-dashboard:${{ github.sha }} .
+
+      - name: Run application container
+        run: |
+          docker run -d \
+            --name parking-dashboard-test \
+            -p 8080:80 \
+            parking-dashboard:${{ github.sha }}
+
+      - name: Application smoke test
+        run: |
+          set -euo pipefail
+
+          for attempt in {1..20}; do
+            if curl -fsS \
+              http://localhost:8080/health.json \
+              -o /tmp/health.json; then
+              break
+            fi
+            sleep 2
+          done
+
+          python3 -c '
+          import json
+          with open("/tmp/health.json") as f:
+              data = json.load(f)
+          assert data["status"] == "healthy", data
+          print("Application health check passed")
+          '
+
+          curl -fsS http://localhost:8080/ \
+            | grep -q "Premium Parking"
+
+          echo "Application smoke test passed"
+
+      - name: Scan Docker image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: parking-dashboard:${{ github.sha }}
+          format: table
+          vuln-type: os,library
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Cleanup test container
+        if: always()
+        run: docker rm -f parking-dashboard-test || true
+
