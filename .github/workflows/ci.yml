@@ -1,53 +1,63 @@
 
-name: Parking Dashboard CI
+name: Parking Dashboard CI/CD
 
 on:
   push:
     branches:
       - main
-
   pull_request:
     branches:
       - main
-
   workflow_dispatch:
 
 permissions:
   contents: read
+  id-token: write
+
+concurrency:
+  group: parking-dashboard-main
+  cancel-in-progress: false
 
 jobs:
-  validate-build-scan:
-
-    name: Validate, Build and Scan
+  deploy:
+    name: Validate, Build, Scan and Deploy
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+      ECS_SERVICE: ${{ vars.ECS_SERVICE }}
+      ECS_TASK_FAMILY: ${{ vars.ECS_TASK_FAMILY }}
+      ALB_NAME: ${{ vars.ALB_NAME }}
+      CONTAINER_NAME: parking-dashboard
 
     steps:
-
-      - name: Checkout source code
+      - name: Checkout source
         uses: actions/checkout@v7
 
-      - name: Validate application files
+      - name: Validate application
         run: bash tests/validate.sh
 
       - name: Build Docker image
         run: |
           docker build --pull \
-            -t parking-dashboard:${{ github.sha }} .
+            -t parking-dashboard:${GITHUB_SHA} .
 
-      - name: Run application container
+      - name: Run test container
         run: |
           docker run -d \
             --name parking-dashboard-test \
             -p 8080:80 \
-            parking-dashboard:${{ github.sha }}
+            parking-dashboard:${GITHUB_SHA}
 
       - name: Application smoke test
         run: |
           set -euo pipefail
 
           for attempt in {1..20}; do
-            if curl -fsS \
-              http://localhost:8080/health.json \
+            if curl -fsS http://localhost:8080/health.json \
               -o /tmp/health.json; then
               break
             fi
@@ -62,12 +72,9 @@ jobs:
           print("Application health check passed")
           '
 
-          curl -fsS http://localhost:8080/ \
-            | grep -q "Premium Parking"
+          curl -fsS http://localhost:8080/ | grep -q "Premium Parking"
 
-          echo "Application smoke test passed"
-
-      - name: Scan Docker image with Trivy
+      - name: Trivy security scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
@@ -78,7 +85,137 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
 
+      - name: Validate deployment variables
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        run: |
+          set -euo pipefail
+          for name in AWS_REGION ECR_REPOSITORY ECS_CLUSTER ECS_SERVICE ECS_TASK_FAMILY ALB_NAME; do
+            if [ -z "${!name:-}" ]; then
+              echo "Missing GitHub variable: $name"
+              exit 1
+            fi
+          done
+
+          if [ -z "${{ vars.AWS_ROLE_ARN }}" ]; then
+            echo "Missing GitHub variable: AWS_ROLE_ARN"
+            exit 1
+          fi
+
+      - name: Configure AWS credentials using OIDC
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: ParkingDashboard-${{ github.run_id }}
+
+      - name: Login to Amazon ECR
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push Docker image to ECR
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        id: push-image
+        run: |
+          set -euo pipefail
+
+          IMAGE_URI="${ECR_REPOSITORY}:${GITHUB_SHA}"
+
+          docker tag parking-dashboard:${GITHUB_SHA} "$IMAGE_URI"
+          docker push "$IMAGE_URI"
+
+          echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
+
+      - name: Get current ECS task definition
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition "$ECS_TASK_FAMILY" \
+            --query taskDefinition \
+            --output json > /tmp/current-task.json
+
+      - name: Update container image in task definition
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        run: |
+          set -euo pipefail
+
+          jq -e --arg NAME "$CONTAINER_NAME" \
+            'any(.containerDefinitions[]; .name == $NAME)' \
+            /tmp/current-task.json >/dev/null
+
+          jq --arg NAME "$CONTAINER_NAME" \
+             --arg IMAGE "${{ steps.push-image.outputs.image_uri }}" \
+            '
+            .containerDefinitions |= map(
+              if .name == $NAME then .image = $IMAGE else . end
+            )
+            | del(
+                .taskDefinitionArn,
+                .revision,
+                .status,
+                .requiresAttributes,
+                .compatibilities,
+                .registeredAt,
+                .registeredBy,
+                .deregisteredAt
+              )
+            ' /tmp/current-task.json > /tmp/new-task.json
+
+      - name: Register new ECS task definition
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        id: register-task
+        run: |
+          TASK_ARN=$(aws ecs register-task-definition \
+            --cli-input-json file:///tmp/new-task.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+
+          echo "task_arn=$TASK_ARN" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy application to ECS Fargate
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        run: |
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER" \
+            --service "$ECS_SERVICE" \
+            --task-definition "${{ steps.register-task.outputs.task_arn }}" \
+            --desired-count 1
+
+      - name: Wait for ECS service stability
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        run: |
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER" \
+            --services "$ECS_SERVICE"
+
+      - name: Verify application through ALB
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        run: |
+          set -euo pipefail
+
+          ALB_DNS=$(aws elbv2 describe-load-balancers \
+            --names "$ALB_NAME" \
+            --query 'LoadBalancers[0].DNSName' \
+            --output text)
+
+          for attempt in {1..30}; do
+            if curl -fsS "http://${ALB_DNS}/health.json" \
+              -o /tmp/live-health.json; then
+              break
+            fi
+            sleep 10
+          done
+
+          test -s /tmp/live-health.json
+
+          python3 -c '
+          import json
+          with open("/tmp/live-health.json") as f:
+              data = json.load(f)
+          assert data["status"] == "healthy", data
+          print("Live application health check passed")
+          '
+
       - name: Cleanup test container
         if: always()
         run: docker rm -f parking-dashboard-test || true
-

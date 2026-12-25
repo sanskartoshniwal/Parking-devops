@@ -1,7 +1,5 @@
-
 {
-    "status": "healthy",
-    "application": "premium-parking",
-    "version": "1.0.0"
+  "status": "healthy",
+  "application": "premium-parking",
+  "version": "1.0.0"
 }
-

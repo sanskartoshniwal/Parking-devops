@@ -1,0 +1,10 @@
+.git
+.github
+.terraform
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+README.md
+infra
+tests
